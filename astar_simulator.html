@@ -1,0 +1,532 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>A* Simulator — editable costs + custom h + arrows</title>
+<style>
+  body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial; margin: 16px; color:#111; }
+  h1 { margin: 0 0 8px 0; }
+  #container { display:flex; gap:16px; align-items:flex-start; }
+  #controls { width:320px; max-width:40vw; }
+  .row { display:flex; gap:8px; margin-bottom:8px; align-items:center; }
+  label { font-size:13px; }
+  input[type=number], input[type=text], select { width:100%; box-sizing:border-box; padding:6px; font-size:13px; }
+  button { padding:8px 10px; font-size:13px; cursor:pointer; }
+  #grid { display:grid; background:#ddd; border:1px solid #bdbdbd; }
+  .cell {
+    width:36px; height:36px; display:flex; align-items:center; justify-content:center;
+    border:1px solid #cfcfcf; position:relative; user-select:none;
+    font-size:12px; box-sizing:border-box; cursor:pointer; background:#fff;
+  }
+  .cell.small { width:28px; height:28px; font-size:10px; }
+  .cell.wall { background:#333; color:#fff; }
+  .cell.start { background:#2b7a78; color:#fff; }
+  .cell.goal  { background:#7a2b5c; color:#fff; }
+  .cell .cost { position:absolute; left:2px; top:2px; font-size:10px; opacity:0.9; }
+  .cell .fh { position:absolute; right:2px; bottom:2px; font-size:9px; opacity:0.8; text-align:right; }
+  .cell .arrow {
+    position:absolute; width:100%; height:100%;
+    display:flex; align-items:center; justify-content:center;
+    pointer-events:none; font-size:20px; opacity:0.9;
+  }
+  .legend { display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; }
+  .legend .item { display:flex; gap:6px; align-items:center; font-size:13px; }
+  .color-box { width:18px; height:18px; border-radius:3px; border:1px solid #999; }
+  textarea { width:100%; height:100px; font-family:monospace; font-size:12px; }
+  .small-note { font-size:12px; color:#555; }
+  #grid-wrap { overflow:auto; max-height:80vh; border:1px solid transparent; padding:4px; background:linear-gradient(#fff,#fff); }
+</style>
+</head>
+<body>
+  <h1>A* Simulator — editable costs, custom h, directional arrows</h1>
+  <div id="container">
+    <div id="controls">
+      <div class="row">
+        <label style="width:100%;">Grid size (cols × rows)</label>
+      </div>
+      <div class="row">
+        <input id="cols" type="number" min="3" max="80" value="20" />
+        <input id="rows" type="number" min="3" max="80" value="14" />
+        <button id="makeGrid">Create</button>
+      </div>
+
+      <div class="row">
+        <label>Interaction mode</label>
+      </div>
+      <div class="row">
+        <select id="mode">
+          <option value="paint_cost">Set Cost</option>
+          <option value="toggle_wall">Toggle Wall</option>
+          <option value="set_start">Set Start</option>
+          <option value="set_goal">Set Goal</option>
+          <option value="set_h">Set h (manual)</option>
+        </select>
+        <input id="valueInput" type="number" placeholder="cost / h value" />
+      </div>
+
+      <div class="row">
+        <label>Heuristic</label>
+      </div>
+      <div class="row">
+        <select id="heuristic">
+          <option value="manhattan">Manhattan</option>
+          <option value="euclidean">Euclidean</option>
+          <option value="custom">Custom (use per-cell h)</option>
+          <option value="zero">Zero (Dijkstra)</option>
+        </select>
+        <label style="display:flex;align-items:center;gap:6px;"><input id="diag" type="checkbox"> Allow diagonals</label>
+      </div>
+
+      <div class="row">
+        <label>Default cell cost</label>
+        <input id="defaultCost" type="number" value="1" min="0" step="0.5" />
+      </div>
+
+      <div class="row">
+        <button id="runBtn">Run A*</button>
+        <button id="stepBtn">Step (1)</button>
+        <button id="stopBtn">Stop</button>
+      </div>
+
+      <div class="row">
+        <button id="clearPath">Clear Path</button>
+        <button id="resetBtn">Reset (clear all)</button>
+      </div>
+
+      <div class="row">
+        <button id="exportBtn">Export JSON</button>
+        <button id="importBtn">Import JSON</button>
+      </div>
+
+      <div class="row">
+        <label class="small-note">Click on a cell to apply the chosen mode. Use Export/Import to save setups.</label>
+      </div>
+
+      <div class="row">
+        <div class="legend">
+          <div class="item"><div class="color-box" style="background:#2b7a78"></div> Start</div>
+          <div class="item"><div class="color-box" style="background:#7a2b5c"></div> Goal</div>
+          <div class="item"><div class="color-box" style="background:#333"></div> Wall</div>
+          <div class="item"><div class="color-box" style="background:#fff;border:1px solid #cfcfcf"></div> Walkable cell</div>
+        </div>
+      </div>
+
+      <hr />
+
+      <div>
+        <label>Grid JSON (import/export)</label>
+        <textarea id="jsonArea" placeholder="Exported JSON appears here..."></textarea>
+      </div>
+    </div>
+
+    <div id="grid-wrap">
+      <div id="grid" style="grid-template-columns: repeat(20,36px);"></div>
+    </div>
+  </div>
+
+<script>
+/*
+A* Simulator logic (no external libs).
+Grid is an array of cells:
+{ x,y, cost:number, isWall, h: number|null, g: number, f: number, parent: {x,y} | null, state: "open"|"closed"|null }
+*/
+(() => {
+  // DOM refs
+  const gridEl = document.getElementById('grid');
+  const colsInput = document.getElementById('cols');
+  const rowsInput = document.getElementById('rows');
+  const makeGridBtn = document.getElementById('makeGrid');
+  const modeSelect = document.getElementById('mode');
+  const valueInput = document.getElementById('valueInput');
+  const heuristicSelect = document.getElementById('heuristic');
+  const diagCheckbox = document.getElementById('diag');
+  const defaultCostInput = document.getElementById('defaultCost');
+  const runBtn = document.getElementById('runBtn');
+  const stepBtn = document.getElementById('stepBtn');
+  const stopBtn = document.getElementById('stopBtn');
+  const clearPathBtn = document.getElementById('clearPath');
+  const resetBtn = document.getElementById('resetBtn');
+  const exportBtn = document.getElementById('exportBtn');
+  const importBtn = document.getElementById('importBtn');
+  const jsonArea = document.getElementById('jsonArea');
+
+  let cols = parseInt(colsInput.value,10);
+  let rows = parseInt(rowsInput.value,10);
+  let grid = [];
+  let start = null;
+  let goal = null;
+  let running = false;
+  let interval = null;
+  let allowDiagonal = false;
+  let openSet = [];
+  let closedSet = new Set();
+
+  function createGrid(c = 20, r = 14) {
+    cols = c; rows = r;
+    grid = [];
+    start = null; goal = null;
+    openSet = []; closedSet = new Set();
+    running = false;
+    gridEl.style.gridTemplateColumns = `repeat(${cols},36px)`;
+    gridEl.innerHTML = '';
+    for (let y=0;y<rows;y++){
+      for (let x=0;x<cols;x++){
+        const cell = {
+          x, y,
+          cost: parseFloat(defaultCostInput.value) || 1,
+          isWall: false,
+          h: null,
+          g: Infinity,
+          f: Infinity,
+          parent: null,
+          state: null
+        };
+        grid.push(cell);
+      }
+    }
+    renderGrid();
+  }
+
+  function index(x,y){ return y*cols + x; }
+  function inBounds(x,y){ return x>=0 && y>=0 && x<cols && y<rows; }
+  function getCell(x,y){ if(!inBounds(x,y)) return null; return grid[index(x,y)]; }
+
+  function renderGrid(){
+    gridEl.innerHTML = '';
+    for (const cell of grid){
+      const el = document.createElement('div');
+      el.className = 'cell';
+      el.dataset.x = cell.x; el.dataset.y = cell.y;
+      if (cell.isWall) el.classList.add('wall');
+      if (start && start.x===cell.x && start.y===cell.y) el.classList.add('start');
+      if (goal && goal.x===cell.x && goal.y===cell.y) el.classList.add('goal');
+      // cost tag
+      const costSpan = document.createElement('div');
+      costSpan.className = 'cost';
+      costSpan.textContent = cell.isWall ? 'X' : (cell.cost !== undefined ? cell.cost : '');
+      el.appendChild(costSpan);
+      // f/h/g small
+      const fh = document.createElement('div'); fh.className='fh';
+      const gtext = cell.g === Infinity ? '' : 'g:'+truncate(cell.g);
+      const htext = (cell.h !== null && cell.h !== undefined) ? ' h:'+truncate(cell.h) : '';
+      const ftext = (cell.f !== Infinity) ? ' f:'+truncate(cell.f) : '';
+      fh.textContent = (gtext || htext || ftext) ? `${gtext}${htext}${ftext}` : '';
+      el.appendChild(fh);
+      // arrow container
+      const arrow = document.createElement('div'); arrow.className='arrow';
+      arrow.innerHTML = '';
+      el.appendChild(arrow);
+
+      // event
+      el.addEventListener('click', onCellClick);
+      el.addEventListener('contextmenu', (e) => { e.preventDefault(); onCellRightClick(e, cell); });
+      gridEl.appendChild(el);
+    }
+  }
+
+  function truncate(n){
+    if (Number.isInteger(n)) return n;
+    return (Math.round(n*100)/100).toString();
+  }
+
+  function onCellClick(e){
+    const x = +this.dataset.x; const y = +this.dataset.y;
+    const cell = getCell(x,y);
+    const mode = modeSelect.value;
+    const val = parseFloat(valueInput.value);
+    if (mode === 'toggle_wall'){
+      // flip
+      // don't allow making start/goal into walls
+      if (start && start.x===x && start.y===y) return;
+      if (goal && goal.x===x && goal.y===y) return;
+      cell.isWall = !cell.isWall;
+    } else if (mode === 'paint_cost'){
+      if (!isNaN(val)) {
+        cell.cost = val;
+        cell.isWall = false;
+      }
+    } else if (mode === 'set_start'){
+      // clear old start
+      if (start) { const old = getCell(start.x,start.y); if (old) old.isWall=false; }
+      start = {x,y};
+      cell.isWall = false;
+    } else if (mode === 'set_goal'){
+      if (goal) { const old = getCell(goal.x,goal.y); if (old) old.isWall=false; }
+      goal = {x,y};
+      cell.isWall = false;
+    } else if (mode === 'set_h'){
+      if (!isNaN(val)) {
+        cell.h = val;
+      }
+    }
+    renderGrid();
+  }
+
+  function onCellRightClick(e, cell){
+    // quick editing with right-click: toggle wall
+    cell.isWall = !cell.isWall;
+    renderGrid();
+  }
+
+  function neighbors(cell){
+    const deltas = allowDiagonal
+      ? [[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]]
+      : [[1,0],[-1,0],[0,1],[0,-1]];
+    const out = [];
+    for (const d of deltas){
+      const nx = cell.x + d[0], ny = cell.y + d[1];
+      if (!inBounds(nx,ny)) continue;
+      const nb = getCell(nx,ny);
+      if (nb.isWall) continue;
+      out.push({cell:nb, costMultiplier: (Math.abs(d[0])+Math.abs(d[1])===2 ? Math.SQRT2 : 1)});
+    }
+    return out;
+  }
+
+  function heuristic(cell){
+    if (heuristicSelect.value === 'zero') return 0;
+    if (heuristicSelect.value === 'custom') {
+      return (cell.h !== null && cell.h !== undefined) ? cell.h : 0;
+    }
+    if (!goal) return 0;
+    const dx = Math.abs(cell.x - goal.x);
+    const dy = Math.abs(cell.y - goal.y);
+    if (heuristicSelect.value === 'manhattan') return dx + dy;
+    if (heuristicSelect.value === 'euclidean') return Math.hypot(dx, dy);
+    return 0;
+  }
+
+  // A* algorithm (complete run)
+  function runAStar(stepwise=false){
+    if (!start || !goal) { alert('Set both start and goal!'); return; }
+    // reset node data
+    for (const c of grid) { c.g = Infinity; c.f = Infinity; c.parent = null; c.state = null; }
+    openSet = [];
+    closedSet = new Set();
+    allowDiagonal = diagCheckbox.checked;
+    const startCell = getCell(start.x, start.y);
+    startCell.g = 0;
+    startCell.h = (heuristicSelect.value === 'custom' && startCell.h !== null)? startCell.h : heuristic(startCell);
+    startCell.f = startCell.g + heuristic(startCell);
+    openSet.push(startCell);
+    startCell.state = 'open';
+    renderGrid();
+
+    if (!stepwise){
+      // full run
+      while (openSet.length){
+        // pop lowest f (tie-break on lower h)
+        openSet.sort((a,b)=> a.f === b.f ? a.h - b.h : a.f - b.f);
+        const current = openSet.shift();
+        current.state = 'closed';
+        closedSet.add(current);
+        if (current.x === goal.x && current.y === goal.y){
+          // found
+          reconstructPath(current);
+          renderGrid();
+          return;
+        }
+        for (const nbInfo of neighbors(current)){
+          const nb = nbInfo.cell;
+          if (closedSet.has(nb)) continue;
+          const moveCost = nb.cost * nbInfo.costMultiplier;
+          const tentativeG = current.g + moveCost;
+          if (tentativeG < nb.g){
+            nb.parent = {x: current.x, y: current.y};
+            nb.g = tentativeG;
+            nb.h = (heuristicSelect.value === 'custom' && nb.h !== null) ? nb.h : heuristic(nb);
+            nb.f = nb.g + nb.h;
+            if (!openSet.includes(nb)){
+              openSet.push(nb);
+              nb.state = 'open';
+            }
+          }
+        }
+      }
+      alert('No path found.');
+    } else {
+      // stepwise: keep openSet/closedSet in outer scope and step with stepAStar()
+      running = true;
+      runStepOnce(); // perform first step
+    }
+  }
+
+  function runStepOnce(){
+    if (!running) return;
+    if (!openSet.length) { alert('No path found.'); running=false; return; }
+    openSet.sort((a,b)=> a.f === b.f ? a.h - b.h : a.f - b.f);
+    const current = openSet.shift();
+    current.state = 'closed';
+    closedSet.add(current);
+    if (current.x === goal.x && current.y === goal.y){
+      reconstructPath(current);
+      renderGrid();
+      running=false; return;
+    }
+    for (const nbInfo of neighbors(current)){
+      const nb = nbInfo.cell;
+      if (closedSet.has(nb)) continue;
+      const moveCost = nb.cost * nbInfo.costMultiplier;
+      const tentativeG = current.g + moveCost;
+      if (tentativeG < nb.g){
+        nb.parent = {x: current.x, y: current.y};
+        nb.g = tentativeG;
+        nb.h = (heuristicSelect.value === 'custom' && nb.h !== null) ? nb.h : heuristic(nb);
+        nb.f = nb.g + nb.h;
+        if (!openSet.includes(nb)){
+          openSet.push(nb);
+          nb.state = 'open';
+        }
+      }
+    }
+    renderGrid();
+  }
+
+  function reconstructPath(node){
+    // clear previous arrows
+    for (const c of grid){ const el = findCellEl(c.x,c.y); if (el) el.querySelector('.arrow').innerHTML=''; }
+    let cur = node;
+    while (cur){
+      const el = findCellEl(cur.x, cur.y);
+      if (el){
+        // place arrow from this cell to its parent (if parent exists)
+        if (cur.parent){
+          const dx = cur.parent.x - cur.x;
+          const dy = cur.parent.y - cur.y;
+          const arrow = el.querySelector('.arrow');
+          arrow.innerHTML = arrowChar(dx, dy);
+        } else {
+          // start cell - maybe a dot
+          const arrow = el.querySelector('.arrow');
+          arrow.innerHTML = '●';
+        }
+      }
+      if (!cur.parent) break;
+      cur = getCell(cur.parent.x, cur.parent.y);
+    }
+  }
+
+  function arrowChar(dx, dy){
+    // arrow pointing from this cell to parent (so visually it shows direction to previous step)
+    if (dx===1 && dy===0) return '→';
+    if (dx===-1 && dy===0) return '←';
+    if (dx===0 && dy===1) return '↓';
+    if (dx===0 && dy===-1) return '↑';
+    if (dx===1 && dy===1) return '↘';
+    if (dx===1 && dy===-1) return '↗';
+    if (dx===-1 && dy===1) return '↙';
+    if (dx===-1 && dy===-1) return '↖';
+    return '';
+  }
+
+  function findCellEl(x,y){
+    return gridEl.querySelector(`.cell[data-x="${x}"][data-y="${y}"]`);
+  }
+
+  // Controls
+  makeGridBtn.addEventListener('click', ()=> {
+    const c = Math.max(3, Math.min(80, parseInt(colsInput.value||20)));
+    const r = Math.max(3, Math.min(80, parseInt(rowsInput.value||14)));
+    createGrid(c,r);
+  });
+
+  defaultCostInput.addEventListener('change', ()=> {
+    // do not auto-change existing cells; new cells will use default when re-created
+  });
+
+  runBtn.addEventListener('click', ()=> {
+    running = false;
+    openSet = []; closedSet = new Set();
+    allowDiagonal = diagCheckbox.checked;
+    runAStar(false);
+    // after run, show arrows for path (reconstructPath called)
+    // show g/h/f in cells via renderGrid
+  });
+
+  stepBtn.addEventListener('click', ()=> {
+    if (!running){
+      // init stepwise
+      openSet = []; closedSet = new Set();
+      for (const c of grid) { c.g = Infinity; c.f = Infinity; c.parent = null; c.state = null; }
+      if (!start || !goal) { alert('Set both start and goal before stepping.'); return; }
+      const startCell = getCell(start.x,start.y);
+      startCell.g = 0;
+      startCell.h = (heuristicSelect.value === 'custom' && startCell.h !== null) ? startCell.h : heuristic(startCell);
+      startCell.f = startCell.g + startCell.h;
+      openSet.push(startCell); startCell.state='open';
+      running = true;
+    }
+    runStepOnce();
+  });
+
+  stopBtn.addEventListener('click', ()=> {
+    running=false;
+  });
+
+  clearPathBtn.addEventListener('click', ()=> {
+    for (const c of grid){ c.g = Infinity; c.f = Infinity; c.parent = null; c.state=null; if (c.h === null) c.h = null; }
+    // clear arrows in UI
+    for (const el of gridEl.querySelectorAll('.cell')) el.querySelector('.arrow').innerHTML='';
+    renderGrid();
+  });
+
+  resetBtn.addEventListener('click', ()=> {
+    if (!confirm('Reset entire grid? This clears walls, costs, start/goal, and h values.')) return;
+    createGrid(cols,rows);
+  });
+
+  exportBtn.addEventListener('click', ()=> {
+    const data = { cols, rows, defaultCost: defaultCostInput.value, allowDiagonal: diagCheckbox.checked, heuristic: heuristicSelect.value, start, goal, cells:[] };
+    for (const c of grid){
+      data.cells.push({x:c.x, y:c.y, cost:c.cost, isWall:c.isWall, h:c.h});
+    }
+    const s = JSON.stringify(data, null, 2);
+    jsonArea.value = s;
+  });
+
+  importBtn.addEventListener('click', ()=> {
+    try {
+      const obj = JSON.parse(jsonArea.value);
+      if (!obj.cols || !obj.rows) throw new Error('Invalid JSON: missing cols/rows.');
+      colsInput.value = obj.cols; rowsInput.value = obj.rows;
+      createGrid(obj.cols, obj.rows);
+      defaultCostInput.value = obj.defaultCost || defaultCostInput.value;
+      diagCheckbox.checked = !!obj.allowDiagonal;
+      heuristicSelect.value = obj.heuristic || heuristicSelect.value;
+      if (obj.start) start = obj.start;
+      if (obj.goal) goal = obj.goal;
+      for (const c of obj.cells || []){
+        const cell = getCell(c.x,c.y);
+        if (cell) {
+          cell.cost = (typeof c.cost === 'number') ? c.cost : cell.cost;
+          cell.isWall = !!c.isWall;
+          cell.h = (typeof c.h === 'number') ? c.h : cell.h;
+        }
+      }
+      renderGrid();
+      alert('Imported.');
+    } catch (err) {
+      alert('Import failed: ' + err.message);
+    }
+  });
+
+  // initialization
+  createGrid(cols, rows);
+
+  // small convenience: double-click a cell to open cost prompt
+  gridEl.addEventListener('dblclick', (e)=> {
+    const el = e.target.closest('.cell');
+    if (!el) return;
+    const x = +el.dataset.x, y = +el.dataset.y;
+    const cell = getCell(x,y);
+    const newCost = prompt('Set cell cost (use 0 for free, leave blank to cancel):', cell.cost);
+    if (newCost === null) return;
+    const parsed = parseFloat(newCost);
+    if (!isNaN(parsed)){ cell.cost = parsed; cell.isWall = false; renderGrid(); }
+  });
+
+})();
+</script>
+</body>
+</html>
