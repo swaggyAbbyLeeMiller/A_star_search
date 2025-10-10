@@ -1,0 +1,713 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Directional Graph A* Simulator (animated)</title>
+<style>
+  :root { --bg:#fafafa; --panel:#fff; --muted:#777; --accent:#2b8cff; }
+  body { font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, Arial; margin:12px; background:var(--bg); color:#111; }
+  h1 { margin:0 0 10px; font-size:18px; }
+  #app { display:flex; gap:12px; align-items:flex-start; }
+  #canvasWrap { background:#fff; border-radius:8px; box-shadow:0 1px 4px rgba(0,0,0,0.06); width:880px; height:640px; position:relative; }
+  svg { width:100%; height:100%; display:block; border-radius:8px; }
+  #sidebar { width:380px; max-height:640px; overflow:auto; padding:10px; box-sizing:border-box; }
+  .panel { background:var(--panel); border-radius:8px; padding:10px; margin-bottom:10px; box-shadow:0 1px 2px rgba(0,0,0,0.03); }
+  .controls { display:flex; gap:8px; flex-wrap:wrap; }
+  button { background:#fff; border:1px solid #ddd; padding:8px 10px; border-radius:6px; cursor:pointer; }
+  button.active { background:#e8f4ff; border-color:var(--accent); box-shadow:0 0 0 3px rgba(43,138,255,0.08); }
+  .small { font-size:13px; padding:6px 8px; }
+  label { font-size:13px; color:var(--muted); display:block; margin-bottom:6px; }
+  input[type=text], input[type=number], select, textarea { width:100%; box-sizing:border-box; padding:8px; border:1px solid #e6e6e6; border-radius:6px; font-size:13px; }
+  .log { height:120px; overflow:auto; background:#f7f9fc; padding:6px; font-family:monospace; font-size:12px; border-radius:6px; border:1px solid #edf2f7; }
+  .badge { display:inline-block; padding:5px 8px; border-radius:6px; background:#f0f0f0; font-size:13px; }
+  .muted { color:var(--muted); font-size:13px; }
+  .legend { display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; }
+  .legend .box { width:14px; height:14px; border-radius:3px; display:inline-block; margin-right:6px; vertical-align:middle; }
+  .row { display:flex; gap:8px; align-items:center; margin-bottom:8px; }
+  .small-note { font-size:12px; color:#666; }
+  /* tooltip-like right-click menu */
+  .ctxmenu { position: absolute; background:#fff; border:1px solid #ddd; border-radius:6px; box-shadow:0 6px 20px rgba(0,0,0,0.08); padding:6px; z-index:9999; }
+  .ctxmenu button { display:block; width:100%; margin:4px 0; text-align:left; }
+</style>
+</head>
+<body>
+  <h1>Directional Graph A* Simulator — animated, editable, right-click delete</h1>
+  <div id="app">
+    <div id="canvasWrap" class="panel">
+      <svg id="svgCanvas" xmlns="http://www.w3.org/2000/svg"></svg>
+    </div>
+
+    <div id="sidebar">
+      <div class="panel">
+        <div class="controls">
+          <button id="btn_add_node" class="small">Add Node</button>
+          <button id="btn_edge_drag" class="small">Draw Directed Edge</button>
+          <button id="btn_set_start" class="small">Set Start</button>
+          <button id="btn_set_goal" class="small">Set Goal</button>
+          <button id="btn_drag" class="small active">Drag Nodes</button>
+        </div>
+
+        <div style="height:8px"></div>
+
+        <div class="controls">
+          <button id="btn_step" class="small">Step (animate)</button>
+          <button id="btn_run" class="small">Run Full (animated)</button>
+          <button id="btn_reset_algo" class="small">Reset Algo</button>
+          <button id="btn_clear" class="small">Clear Graph</button>
+        </div>
+
+        <div style="height:10px"></div>
+
+        <label>Animation delay per step (ms)</label>
+        <input id="animDelay" type="number" value="600" />
+
+        <div style="height:8px"></div>
+
+        <label>Selected node</label>
+        <div class="row"><div id="sel_info" class="badge">—</div></div>
+        <label>Edit selected node</label>
+        <input id="node_name" placeholder="Name (e.g. Jarvis Hall)" />
+        <input id="node_h" type="number" placeholder="Heuristic h (number)" />
+        <div class="row">
+          <button id="apply_node" class="small">Apply</button>
+          <button id="delete_node" class="small">Delete Node</button>
+        </div>
+      </div>
+
+      <div class="panel">
+        <label>Edge default cost</label>
+        <input id="defaultEdgeCost" type="number" value="1" />
+        <div class="small-note">To create an edge: click+hold on a source node and drag to target node (directed).</div>
+      </div>
+
+      <div class="panel">
+        <div style="font-weight:600">Algorithm state</div>
+        <div class="row"><label>Open:</label><div id="open_list" class="muted">—</div></div>
+        <div class="row"><label>Closed:</label><div id="closed_list" class="muted">—</div></div>
+        <div style="height:6px"></div>
+        <div class="row"><label>Logs</label></div>
+        <div id="log" class="log"></div>
+      </div>
+
+      <div class="panel">
+        <div style="font-weight:600">Result</div>
+        <div class="row"><label>Path</label><div id="path_display" class="muted">—</div></div>
+        <div class="row"><label>Total distance</label><div id="path_total" class="muted">—</div></div>
+      </div>
+
+      <div class="panel">
+        <label>Import / Export JSON</label>
+        <textarea id="jsonArea" placeholder="Exported JSON appears here..."></textarea>
+        <div class="row">
+          <button id="exportBtn" class="small">Export</button>
+          <button id="importBtn" class="small">Import</button>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div style="font-weight:600">Legend</div>
+        <div class="legend">
+          <div><span class="box" style="background:#b7f1c3"></span> Start</div>
+          <div><span class="box" style="background:#e5c2ff"></span> Goal</div>
+          <div><span class="box" style="background:#c8f7d6"></span> Open</div>
+          <div><span class="box" style="background:#f7c8c8"></span> Closed</div>
+          <div><span class="box" style="background:#ff7a00"></span> Path</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+<script>
+/* Directional Graph A* Simulator
+ - SVG-based interactive editor
+ - Drag to create directed edges (hold mouse on node, drag to target)
+ - Edge cost labels, arrowheads
+ - Node heuristics visible in node label
+ - Right-click (context menu) for quick actions
+ - Animated step and run
+*/
+
+(() => {
+  // --- DOM ---
+  const svg = document.getElementById('svgCanvas');
+  const svgRect = () => svg.getBoundingClientRect();
+  const btnAddNode = document.getElementById('btn_add_node');
+  const btnEdgeDrag = document.getElementById('btn_edge_drag');
+  const btnSetStart = document.getElementById('btn_set_start');
+  const btnSetGoal = document.getElementById('btn_set_goal');
+  const btnDrag = document.getElementById('btn_drag');
+  const btnStep = document.getElementById('btn_step');
+  const btnRun = document.getElementById('btn_run');
+  const btnResetAlgo = document.getElementById('btn_reset_algo');
+  const btnClear = document.getElementById('btn_clear');
+  const animDelayInput = document.getElementById('animDelay');
+  const selInfo = document.getElementById('sel_info');
+  const nodeNameInput = document.getElementById('node_name');
+  const nodeHInput = document.getElementById('node_h');
+  const applyNodeBtn = document.getElementById('apply_node');
+  const deleteNodeBtn = document.getElementById('delete_node');
+  const defaultEdgeCost = document.getElementById('defaultEdgeCost');
+  const openListEl = document.getElementById('open_list');
+  const closedListEl = document.getElementById('closed_list');
+  const logEl = document.getElementById('log');
+  const pathDisplay = document.getElementById('path_display');
+  const pathTotal = document.getElementById('path_total');
+  const jsonArea = document.getElementById('jsonArea');
+  const exportBtn = document.getElementById('exportBtn');
+  const importBtn = document.getElementById('importBtn');
+
+  // --- SVG defs (arrow marker) ---
+  svg.innerHTML = '';
+  const ns = 'http://www.w3.org/2000/svg';
+  const defs = document.createElementNS(ns, 'defs');
+  defs.innerHTML = `
+    <marker id="arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="8" markerHeight="8" orient="auto">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#666"></path>
+    </marker>
+    <marker id="arrow-path" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="10" markerHeight="10" orient="auto">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#ff7a00"></path>
+    </marker>
+  `;
+  svg.appendChild(defs);
+
+  const edgesGroup = document.createElementNS(ns, 'g'); svg.appendChild(edgesGroup);
+  const edgeLabelsGroup = document.createElementNS(ns, 'g'); svg.appendChild(edgeLabelsGroup);
+  const pathGroup = document.createElementNS(ns, 'g'); svg.appendChild(pathGroup);
+  const nodesGroup = document.createElementNS(ns, 'g'); svg.appendChild(nodesGroup);
+
+  // --- state ---
+  let mode = 'drag'; // add_node, edge_drag, set_start, set_goal, drag
+  let nodes = []; // {id,name,x,y,h,g,f,parentId,state}
+  let edges = []; // {id, from, to, cost}
+  let nextNodeId = 1, nextEdgeId = 1;
+  let selectedNodeId = null;
+  let startId = null, goalId = null;
+
+  // edge-dragging
+  let edgeDragStart = null; // node id when dragging
+  let tempEdgeLine = null;
+
+  // dragging nodes
+  let draggingNode = null;
+  let dragOffset = {x:0,y:0};
+
+  // A* state
+  let openSet = [];
+  let closedSet = new Set();
+  let running = false;
+  let found = false;
+
+  // util
+  function log(msg){ logEl.innerText = `${new Date().toLocaleTimeString()} — ${msg}\n` + logEl.innerText; }
+  function findNode(id){ return nodes.find(n => n.id === id); }
+  function findEdge(id){ return edges.find(e => e.id === id); }
+  function setMode(m){
+    mode = m;
+    [btnAddNode, btnEdgeDrag, btnSetStart, btnSetGoal, btnDrag].forEach(b => b.classList.remove('active'));
+    if (m==='add_node') btnAddNode.classList.add('active');
+    if (m==='edge_drag') btnEdgeDrag.classList.add('active');
+    if (m==='set_start') btnSetStart.classList.add('active');
+    if (m==='set_goal') btnSetGoal.classList.add('active');
+    if (m==='drag') btnDrag.classList.add('active');
+    edgeDragStart = null;
+    if (tempEdgeLine){ tempEdgeLine.remove(); tempEdgeLine=null; }
+  }
+
+  // --- initial mode button hooks ---
+  btnAddNode.addEventListener('click', ()=> setMode('add_node'));
+  btnEdgeDrag.addEventListener('click', ()=> setMode('edge_drag'));
+  btnSetStart.addEventListener('click', ()=> setMode('set_start'));
+  btnSetGoal.addEventListener('click', ()=> setMode('set_goal'));
+  btnDrag.addEventListener('click', ()=> setMode('drag'));
+  setMode('drag');
+
+  // create node at SVG coords
+  function svgPoint(clientX, clientY){
+    const r = svgRect();
+    const x = (clientX - r.left) * (svg.viewBox.baseVal.width / r.width || 1);
+    const y = (clientY - r.top) * (svg.viewBox.baseVal.height / r.height || 1);
+    return {x,y};
+  }
+
+  // add node
+  function addNodeAt(x,y, name='', h=0){
+    const n = { id: nextNodeId++, name: name || `Node ${nextNodeId-1}`, x, y, h: (isFinite(+h)?+h:0), g: Infinity, f: Infinity, parentId: null, state: null };
+    nodes.push(n);
+    render();
+    return n;
+  }
+
+  // SVG mouse interactions
+  svg.addEventListener('mousedown', (e) => {
+    const pt = svgPoint(e.clientX, e.clientY);
+    if (e.button === 2) return; // right click handled separately
+    if (mode === 'add_node'){
+      const name = prompt('Node name (e.g. Jarvis Hall):','');
+      const hVal = prompt('Heuristic h (number, leave blank for 0):', '0');
+      const hNum = parseFloat(hVal);
+      addNodeAt(pt.x, pt.y, name || `Node ${nextNodeId}`, isFinite(hNum)?hNum:0);
+      return;
+    }
+
+    const hit = nodeAtPoint(pt);
+    if (!hit){
+      // empty space: deselect
+      selectedNodeId = null; updateSelectedUI();
+      return;
+    }
+
+    // clicked on a node
+    selectedNodeId = hit.id;
+    updateSelectedUI();
+
+    if (mode === 'edge_drag'){
+      // begin dragging an edge from this node
+      edgeDragStart = hit.id;
+      tempEdgeLine = document.createElementNS(ns,'line');
+      tempEdgeLine.setAttribute('x1', hit.x); tempEdgeLine.setAttribute('y1', hit.y);
+      tempEdgeLine.setAttribute('x2', pt.x); tempEdgeLine.setAttribute('y2', pt.y);
+      tempEdgeLine.setAttribute('stroke','#666'); tempEdgeLine.setAttribute('stroke-dasharray','6,4'); tempEdgeLine.setAttribute('stroke-width','2');
+      svg.appendChild(tempEdgeLine);
+      return;
+    }
+
+    if (mode === 'set_start'){
+      startId = hit.id; log(`Start set: ${hit.name}`); render(); return;
+    }
+    if (mode === 'set_goal'){
+      goalId = hit.id; log(`Goal set: ${hit.name}`); render(); return;
+    }
+
+    if (mode === 'drag'){
+      draggingNode = hit.id;
+      const node = findNode(hit.id);
+      const ptLocal = svgPoint(e.clientX, e.clientY);
+      dragOffset.x = ptLocal.x - node.x; dragOffset.y = ptLocal.y - node.y;
+    }
+  });
+
+  svg.addEventListener('mousemove', (e) => {
+    const pt = svgPoint(e.clientX, e.clientY);
+    if (tempEdgeLine){
+      tempEdgeLine.setAttribute('x2', pt.x); tempEdgeLine.setAttribute('y2', pt.y);
+    }
+    if (draggingNode){
+      const node = findNode(draggingNode);
+      node.x = pt.x - dragOffset.x; node.y = pt.y - dragOffset.y;
+      render();
+    }
+  });
+
+  svg.addEventListener('mouseup', (e) => {
+    const pt = svgPoint(e.clientX, e.clientY);
+    if (tempEdgeLine){
+      // finish edge on target node (if any)
+      const target = nodeAtPoint(pt);
+      const source = findNode(edgeDragStart);
+      tempEdgeLine.remove(); tempEdgeLine = null;
+      if (!target){ edgeDragStart = null; return; }
+      if (target.id === source.id){ edgeDragStart = null; alert('No self-loop allowed'); return; }
+      const costStr = prompt(`Enter cost for edge "${source.name}" → "${target.name}":`, defaultEdgeCost.value || '1');
+      const cost = parseFloat(costStr);
+      if (!isFinite(cost)){ alert('Invalid cost'); edgeDragStart = null; return; }
+      // always create a directed edge from source -> target
+      edges.push({ id: nextEdgeId++, from: source.id, to: target.id, cost: cost });
+      log(`Edge created: ${source.name} → ${target.name} (cost=${cost})`);
+      edgeDragStart = null;
+      render();
+      return;
+    }
+    draggingNode = null;
+  });
+
+  // right-click context menu for node/edge
+  svg.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    const pt = svgPoint(e.clientX, e.clientY);
+    const hitNode = nodeAtPoint(pt);
+    const hitEdge = edgeAtPoint(pt);
+    showContextMenu(e.clientX, e.clientY, hitNode, hitEdge);
+  });
+
+  function showContextMenu(screenX, screenY, node, edge){
+    // remove existing
+    const existing = document.querySelector('.ctxmenu'); if (existing) existing.remove();
+    const menu = document.createElement('div'); menu.className='ctxmenu';
+    menu.style.left = `${screenX}px`; menu.style.top = `${screenY}px`;
+    document.body.appendChild(menu);
+
+    function addBtn(text, cb){
+      const b = document.createElement('button'); b.textContent = text;
+      b.addEventListener('click', () => { cb(); menu.remove(); });
+      menu.appendChild(b);
+    }
+
+    if (node){
+      addBtn('Edit node', ()=> {
+        selectedNodeId = node.id; updateSelectedUI();
+        const newName = prompt('Node name:', node.name); if (newName !== null) node.name = newName;
+        const newH = prompt('Heuristic h:', node.h); if (newH !== null){ const p=parseFloat(newH); if (isFinite(p)) node.h = p; }
+        render();
+      });
+      addBtn('Set Start', ()=> { startId = node.id; render(); log(`Start set: ${node.name}`); });
+      addBtn('Set Goal', ()=> { goalId = node.id; render(); log(`Goal set: ${node.name}`); });
+      addBtn('Delete node', ()=> { if (confirm(`Delete node "${node.name}"?`)){ nodes = nodes.filter(n=>n.id!==node.id); edges = edges.filter(e=>e.from!==node.id && e.to!==node.id); if (startId===node.id) startId=null; if (goalId===node.id) goalId=null; selectedNodeId=null; render(); }});
+    } else if (edge){
+      addBtn('Edit edge cost', ()=> {
+        const newCost = prompt('Edge cost:', edge.cost); if (newCost !== null){ const v=parseFloat(newCost); if (isFinite(v)) edge.cost = v; render(); }
+      });
+      addBtn('Delete edge', ()=> {
+        if (confirm('Delete edge?')) { edges = edges.filter(e=>e.id!==edge.id); render(); }
+      });
+    } else {
+      addBtn('Create node here', ()=> {
+        const name = prompt('Node name:',''); const hVal=prompt('Heuristic h:','0'); const hnum=parseFloat(hVal);
+        addNodeAt(svgPoint(screenX, screenY).x, svgPoint(screenX, screenY).y, name || `Node ${nextNodeId}`, isFinite(hnum)?hnum:0);
+      });
+    }
+
+    // click outside to close
+    function onDocClick(ev){ if (!menu.contains(ev.target)) { menu.remove(); document.removeEventListener('click', onDocClick); } }
+    setTimeout(()=> document.addEventListener('click', onDocClick));
+  }
+
+  // detect node near point
+  function nodeAtPoint(pt){
+    for (let i=nodes.length-1;i>=0;i--){
+      const n = nodes[i];
+      const dx = n.x - pt.x, dy = n.y - pt.y;
+      if (Math.hypot(dx,dy) <= 20) return n;
+    }
+    return null;
+  }
+
+  // detect edge near point (simple distance-to-line check)
+  function edgeAtPoint(pt){
+    for (const e of edges){
+      const a = findNode(e.from), b = findNode(e.to);
+      if (!a||!b) continue;
+      const d = distPointToSegment(pt, {x:a.x,y:a.y}, {x:b.x,y:b.y});
+      if (d < 8) return e;
+    }
+    return null;
+  }
+
+  function distPointToSegment(p, a, b){
+    const vx = b.x - a.x, vy = b.y - a.y;
+    const wx = p.x - a.x, wy = p.y - a.y;
+    const c1 = vx*wx + vy*wy;
+    if (c1 <= 0) return Math.hypot(p.x-a.x, p.y-a.y);
+    const c2 = vx*vx + vy*vy;
+    if (c2 <= c1) return Math.hypot(p.x-b.x, p.y-b.y);
+    const t = c1 / c2;
+    const projx = a.x + t*vx, projy = a.y + t*vy;
+    return Math.hypot(p.x-projx, p.y-projy);
+  }
+
+  // render graph
+  function render(){
+    // clear groups
+    edgesGroup.innerHTML = ''; edgeLabelsGroup.innerHTML = ''; pathGroup.innerHTML = ''; nodesGroup.innerHTML = '';
+    // draw edges
+    for (const e of edges){
+      const a = findNode(e.from), b = findNode(e.to);
+      if (!a || !b) continue;
+      const line = document.createElementNS(ns, 'line');
+      line.setAttribute('x1', a.x); line.setAttribute('y1', a.y);
+      line.setAttribute('x2', b.x); line.setAttribute('y2', b.y);
+      line.setAttribute('stroke', '#777'); line.setAttribute('stroke-width', 2);
+      line.setAttribute('marker-end', 'url(#arrow)');
+      line.dataset.edgeId = e.id;
+      edgesGroup.appendChild(line);
+
+      // cost label at midpoint offset slightly
+      const mx = (a.x + b.x)/2, my = (a.y + b.y)/2;
+      const dx = b.x - a.x, dy = b.y - a.y;
+      const len = Math.hypot(dx,dy) || 1;
+      const ux = -dy/len * 14, uy = dx/len * 14; // perpendicular offset
+      const g = document.createElementNS(ns,'g');
+      const rect = document.createElementNS(ns,'rect');
+      rect.setAttribute('x', mx-16+ux); rect.setAttribute('y', my-10+uy);
+      rect.setAttribute('width', 32); rect.setAttribute('height', 20);
+      rect.setAttribute('rx',6); rect.setAttribute('fill','#fff'); rect.setAttribute('stroke','#eee');
+      const text = document.createElementNS(ns,'text');
+      text.setAttribute('x', mx+ux); text.setAttribute('y', my+4+uy);
+      text.setAttribute('text-anchor','middle'); text.setAttribute('font-size','12'); text.textContent = e.cost;
+      g.appendChild(rect); g.appendChild(text);
+      edgeLabelsGroup.appendChild(g);
+    }
+
+    // if found path, draw thick orange directional edges
+    if (found){
+      const pathIds = reconstructPathArray();
+      for (let i=0;i<pathIds.length-1;i++){
+        const from = findNode(pathIds[i]), to = findNode(pathIds[i+1]);
+        if (!from || !to) continue;
+        const line = document.createElementNS(ns,'line');
+        line.setAttribute('x1', from.x); line.setAttribute('y1', from.y);
+        line.setAttribute('x2', to.x); line.setAttribute('y2', to.y);
+        line.setAttribute('stroke', '#ff7a00'); line.setAttribute('stroke-width', 6);
+        line.setAttribute('marker-end','url(#arrow-path)');
+        pathGroup.appendChild(line);
+      }
+    }
+
+    // draw nodes
+    for (const n of nodes){
+      const g = document.createElementNS(ns,'g');
+      g.dataset.nodeId = n.id;
+      // circle
+      const circle = document.createElementNS(ns,'circle');
+      circle.setAttribute('cx', n.x); circle.setAttribute('cy', n.y); circle.setAttribute('r', 20);
+      circle.setAttribute('stroke', '#666'); circle.setAttribute('stroke-width', 2);
+      // fill by state
+      let fill = '#fff';
+      if (n.id === startId) fill = '#b7f1c3';
+      if (n.id === goalId) fill = '#e5c2ff';
+      if (n.state === 'open') fill = '#c8f7d6';
+      if (n.state === 'closed') fill = '#f7c8c8';
+      if (found && reconstructPathArray().includes(n.id)) fill = '#ffedd6';
+      circle.setAttribute('fill', fill);
+      g.appendChild(circle);
+      // name
+      const nameT = document.createElementNS(ns,'text');
+      nameT.setAttribute('x', n.x); nameT.setAttribute('y', n.y - 4);
+      nameT.setAttribute('text-anchor', 'middle'); nameT.setAttribute('font-size','12'); nameT.textContent = n.name;
+      g.appendChild(nameT);
+      // stats (g/h/f)
+      const statT = document.createElementNS(ns,'text');
+      statT.setAttribute('x', n.x); statT.setAttribute('y', n.y + 14);
+      statT.setAttribute('text-anchor','middle'); statT.setAttribute('font-size','11');
+      const gtxt = isFinite(n.g) ? `g:${round(n.g)}` : 'g:∞';
+      const htxt = ` h:${round(n.h)}`;
+      const ftxt = isFinite(n.f) ? ` f:${round(n.f)}` : '';
+      statT.textContent = `${gtxt}${htxt}${ftxt}`;
+      g.appendChild(statT);
+
+      nodesGroup.appendChild(g);
+    }
+
+    openListEl.innerText = openSet.map(id=>findNode(id)?.name || id).join(', ') || '—';
+    closedListEl.innerText = Array.from(closedSet).map(id=>findNode(id)?.name || id).join(', ') || '—';
+  }
+
+  function round(n){ return Math.round((n||0)*100)/100; }
+
+  // --- A* algorithm with animation support ---
+  function heuristic(n){ return isFinite(+n.h) ? +n.h : 0; }
+  function neighborsOf(n){ return edges.filter(e=>e.from===n.id).map(e=>({node: findNode(e.to), cost: e.cost})).filter(x=>x.node); }
+
+  function resetAlgo(){
+    openSet = []; closedSet = new Set();
+    for (const n of nodes){ n.g = Infinity; n.f = Infinity; n.parentId = null; n.state = null; }
+    running = false; found = false;
+    pathDisplay.innerText = '—'; pathTotal.innerText = '—';
+    render();
+  }
+
+  async function stepAStar(animated=true){
+    if (!startId || !goalId){ alert('Set Start and Goal nodes'); return; }
+    if (found){ log('Path already found — reset algorithm to run again.'); return; }
+
+    if (!running){
+      resetAlgo();
+      const s = findNode(startId);
+      s.g = 0; s.h = heuristic(s); s.f = s.g + s.h; s.state = 'open';
+      openSet.push(s.id); running = true;
+      log(`Initialize: start "${s.name}" g=0 h=${s.h}`);
+      render();
+    }
+
+    if (openSet.length === 0){ log('Open set empty — no path'); running=false; return; }
+
+    // choose lowest f (tie by h)
+    openSet.sort((a,b) => {
+      const na=findNode(a), nb=findNode(b);
+      if (na.f === nb.f) return (na.h || 0) - (nb.h || 0);
+      return na.f - nb.f;
+    });
+
+    const currId = openSet.shift();
+    const curr = findNode(currId);
+    curr.state = 'closed';
+    closedSet.add(currId);
+    log(`Expand "${curr.name}" (g=${round(curr.g)} h=${round(curr.h)} f=${round(curr.f)})`);
+    render();
+
+    if (animated) await sleep(+animDelayInput.value || 400);
+
+    if (currId === goalId){
+      log(`Goal reached at "${curr.name}"`);
+      found = true; running = false; drawResult(); return;
+    }
+
+    const neighs = neighborsOf(curr);
+    for (const nbInfo of neighs){
+      const nb = nbInfo.node;
+      if (closedSet.has(nb.id)) { log(`  Neighbor ${nb.name} already closed`); continue; }
+      const tentativeG = curr.g + nbInfo.cost;
+      if (tentativeG < nb.g){
+        nb.parentId = curr.id;
+        nb.g = tentativeG; nb.h = heuristic(nb); nb.f = nb.g + nb.h;
+        if (!openSet.includes(nb.id)) openSet.push(nb.id);
+        nb.state = 'open';
+        log(`  Update neighbor "${nb.name}" → g=${round(nb.g)} h=${round(nb.h)} f=${round(nb.f)} parent=${curr.name}`);
+        render();
+        if (animated) await sleep(+animDelayInput.value || 400);
+      } else {
+        log(`  Neighbor "${nb.name}" not improved (g=${round(nb.g)})`);
+      }
+    }
+    render();
+  }
+
+  async function runFullAStar(){
+    if (!startId || !goalId){ alert('Set Start and Goal nodes'); return; }
+    while(!found){
+      if (openSet.length === 0 && !running){
+        // init
+        resetAlgo();
+        const s = findNode(startId);
+        s.g = 0; s.h = heuristic(s); s.f = s.g + s.h; s.state='open';
+        openSet.push(s.id); running = true; log(`Initialize: start "${s.name}"`);
+        render();
+        await sleep(+animDelayInput.value || 400);
+      }
+      if (openSet.length === 0){ log('No path found'); break; }
+      await stepAStar(true);
+      // small yield
+      await sleep(10);
+    }
+  }
+
+  function reconstructPathArray(){
+    const arr = [];
+    let cur = findNode(goalId);
+    if (!cur || !cur.parentId && cur.id !== startId) {
+      // check if goal reached even if parent null and equals start
+      if (cur && cur.id === startId) return [startId];
+      return [];
+    }
+    while(cur){
+      arr.unshift(cur.id);
+      if (!cur.parentId) break;
+      cur = findNode(cur.parentId);
+    }
+    return arr;
+  }
+
+  function drawResult(){
+    const pathIds = reconstructPathArray();
+    if (!pathIds.length){ log('No path to draw'); return; }
+    // compute total
+    let total = 0;
+    for (let i=0;i<pathIds.length-1;i++){
+      const e = edges.find(ed => ed.from===pathIds[i] && ed.to===pathIds[i+1]);
+      if (e) total += e.cost;
+    }
+    pathDisplay.innerText = pathIds.map(id=>findNode(id).name).join(' → ');
+    pathTotal.innerText = Math.round(total*100)/100;
+    log(`Path found: ${pathDisplay.innerText} (total=${pathTotal.innerText})`);
+    found = true;
+    render();
+  }
+
+  // --- helpers ---
+  function sleep(ms){ return new Promise(res => setTimeout(res, ms)); }
+
+  // UI bindings
+  btnStep.addEventListener('click', ()=> { stepAStar(true).catch(err=>console.error(err)); });
+  btnRun.addEventListener('click', ()=> { runFullAStar().catch(err=>console.error(err)); });
+  btnResetAlgo.addEventListener('click', ()=> { resetAlgo(); log('Algorithm reset'); });
+  btnClear.addEventListener('click', ()=> { if (confirm('Clear entire graph?')){ nodes=[]; edges=[]; nextNodeId=1; nextEdgeId=1; startId=null; goalId=null; resetAlgo(); render(); } });
+  applyNodeBtn.addEventListener('click', ()=> {
+    if (!selectedNodeId){ alert('Select a node first'); return; }
+    const n = findNode(selectedNodeId);
+    if (!n) return;
+    if (nodeNameInput.value.trim()) n.name = nodeNameInput.value.trim();
+    const hVal = parseFloat(nodeHInput.value);
+    if (isFinite(hVal)) n.h = hVal;
+    render();
+  });
+  deleteNodeBtn.addEventListener('click', ()=> {
+    if (!selectedNodeId) { alert('Select a node to delete'); return; }
+    if (!confirm('Delete node and connected edges?')) return;
+    nodes = nodes.filter(n=>n.id!==selectedNodeId);
+    edges = edges.filter(e=> e.from !== selectedNodeId && e.to !== selectedNodeId);
+    if (startId===selectedNodeId) startId=null;
+    if (goalId===selectedNodeId) goalId=null;
+    selectedNodeId = null; updateSelectedUI(); render();
+  });
+
+  exportBtn.addEventListener('click', ()=> {
+    const data = { nodes, edges, startId, goalId, nextNodeId, nextEdgeId };
+    jsonArea.value = JSON.stringify(data, null, 2);
+  });
+  importBtn.addEventListener('click', ()=> {
+    try {
+      const obj = JSON.parse(jsonArea.value);
+      if (!obj.nodes || !obj.edges) throw new Error('Invalid JSON structure');
+      nodes = obj.nodes; edges = obj.edges; startId = obj.startId || null; goalId = obj.goalId || null;
+      nextNodeId = obj.nextNodeId || (nodes.length ? Math.max(...nodes.map(n=>n.id))+1 : 1);
+      nextEdgeId = obj.nextEdgeId || (edges.length ? Math.max(...edges.map(e=>e.id))+1 : 1);
+      resetAlgo(); render(); log('Imported graph');
+    } catch (err){ alert('Import failed: ' + (err.message||err)); }
+  });
+
+  function updateSelectedUI(){
+    const n = findNode(selectedNodeId);
+    selInfo.innerText = n ? `${n.name} (id ${n.id})` : '—';
+    nodeNameInput.value = n ? n.name : '';
+    nodeHInput.value = n ? n.h : '';
+  }
+
+  // small seeded example
+  (function seed(){
+    nodes.push({id: nextNodeId++, name:'Jarvis Hall', x:140, y:120, h:5, g:Infinity, f:Infinity, parentId:null, state:null});
+    nodes.push({id: nextNodeId++, name:'Davis Hall', x:420, y:100, h:2, g:Infinity, f:Infinity, parentId:null, state:null});
+    nodes.push({id: nextNodeId++, name:'Library', x:300, y:260, h:3, g:Infinity, f:Infinity, parentId:null, state:null});
+    nodes.push({id: nextNodeId++, name:'Gym', x:140, y:360, h:8, g:Infinity, f:Infinity, parentId:null, state:null});
+    nodes.push({id: nextNodeId++, name:'Cafeteria', x:540, y:340, h:0, g:Infinity, f:Infinity, parentId:null, state:null});
+    edges.push({id: nextEdgeId++, from:1,to:2,cost:6});
+    edges.push({id: nextEdgeId++, from:1,to:3,cost:4});
+    edges.push({id: nextEdgeId++, from:3,to:2,cost:2});
+    edges.push({id: nextEdgeId++, from:3,to:4,cost:5});
+    edges.push({id: nextEdgeId++, from:4,to:5,cost:7});
+    edges.push({id: nextEdgeId++, from:2,to:5,cost:4});
+    render();
+  })();
+
+  // helper to expose reconstructed path (IDs)
+  function reconstructPathArray(){
+    if (!goalId) return [];
+    const goal = findNode(goalId);
+    if (!goal) return [];
+    if (!goal.parentId && goalId !== startId) {
+      // maybe not found yet
+      // search by scanning parent links — if none, no path
+      if (goalId === startId) return [startId];
+      if (!found) return [];
+    }
+    const arr = [];
+    let cur = findNode(goalId);
+    while(cur){
+      arr.unshift(cur.id);
+      if (!cur.parentId) break;
+      cur = findNode(cur.parentId);
+    }
+    // if path doesn't start at startId, return empty
+    if (arr[0] !== startId) return [];
+    return arr;
+  }
+
+  // utility to round
+  function round(n){ return Math.round((n||0)*100)/100; }
+
+  // initial render
+  render();
+
+})();
+</script>
+</body>
+</html>
